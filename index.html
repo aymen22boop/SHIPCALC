@@ -73,20 +73,28 @@ nav button.on{color:var(--pri);box-shadow:inset 0 3px 0 var(--pri)}
 <script>
 var KEY = "micro-import-v1";
 var DEF = {
-  s:{rate:18.71,cust:5,ifu:0.5,marg:30,pay:2,cap:1800000,mode:1},
+  s:{rate:18.71,eur:154.10,cust:5,ifu:0.5,marg:30,pay:2,cap:1800000,mode:1},
   t:{nights:5,night:8000,flight:120000,transport:15000,fdays:6,fday:3000,other:0},
   bags:[{n:"حقيبة 1 (مشمولة)",w:23,p:0},{n:"حقيبة 2 يدوية (مشمولة)",w:10,p:0},{n:"حقيبة إضافية 1",w:23,p:18000}],
-  items:[{n:"غطاء هاتف (مثال)",q:100,c:15,r:"",sp:450}]
+  items:[{n:"غطاء هاتف (مثال)",q:100,cur:"cny",v:15,r:"",sp:450}]
 };
 var st;
 try { st = JSON.parse(localStorage.getItem(KEY)); } catch (e) { st = null; }
 if (!st || !st.s) st = JSON.parse(JSON.stringify(DEF));
+if (st.s.eur === undefined) st.s.eur = DEF.s.eur;
+st.items.forEach(function(it){ if (it.cur === undefined){ it.cur = "cny"; it.v = it.c !== undefined ? it.c : ""; delete it.c; } });
 function save(){ try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
 function N(v){ var x = parseFloat(v); return isNaN(x) ? 0 : x; }
 function f(v){ return Math.round(v).toLocaleString("en-US"); }
 function f2(v){ return v.toLocaleString("en-US",{maximumFractionDigits:2}); }
 function $(id){ return document.getElementById(id); }
 
+function rnd(x){ return String(Math.round(x*100)/100); }
+function derive(it){
+  var r = N(it.r) > 0 ? N(it.r) : N(st.s.rate), e = N(st.s.eur), v = N(it.v), dzd;
+  if (it.cur === "eur") dzd = v*e; else if (it.cur === "dzd") dzd = v; else dzd = v*r;
+  return {cny: r ? dzd/r : 0, eur: e ? dzd/e : 0, dzd: dzd};
+}
 function calc(){
   var s = st.s, t = st.t, rate = N(s.rate);
   var bagsP = 0, bagsW = 0;
@@ -95,12 +103,12 @@ function calc(){
   var trip = hotel + N(t.flight) + N(t.transport) + food + N(t.other) + bagsP;
   var rows = st.items.map(function(it){
     var r = N(it.r) > 0 ? N(it.r) : rate;
-    var val = N(it.c)*r, cu = val*N(s.cust)/100;
+    var val = derive(it).dzd, cu = val*N(s.cust)/100;
     var ifu = (val+cu)*(1+N(s.marg)/100)*N(s.ifu)/100, pay = val*N(s.pay)/100;
-    return {it:it, on:N(it.c)>0, q:N(it.q), val:val, cu:cu, ifu:ifu, pay:pay};
+    return {it:it, on:N(it.v)>0, q:N(it.q), val:val, cu:cu, ifu:ifu, pay:pay};
   });
   var act = rows.filter(function(x){ return x.on; });
-  var goods = 0, qty = 0, taxes = 0, pays = 0, total = 0;
+  var goods = 0, qty = 0, taxes = 0, pays = 0, total = 0, rev = 0, pW = 0, pWo = 0, eurWo = 0, eurW = 0, eRate = N(s.eur);
   act.forEach(function(x){ goods += x.val*x.q; qty += x.q; });
   var mode = N(s.mode);
   act.forEach(function(x){
@@ -109,23 +117,28 @@ function calc(){
     x.line = x.cost*x.q;
     x.profit = N(x.it.sp) > 0 ? N(x.it.sp) - x.cost : null;
     taxes += (x.cu + x.ifu)*x.q; pays += x.pay*x.q; total += x.line;
+    if (eRate){ eurWo += x.val*x.q/eRate; eurW += (x.val + x.cu + x.ifu)*x.q/eRate; }
+    if (N(x.it.sp) > 0){ rev += N(x.it.sp)*x.q; pW += x.profit*x.q; pWo += (N(x.it.sp) - (x.cost - x.cu - x.ifu))*x.q; }
   });
   var extraP = 0, extraW = 0;
   st.bags.slice(2).forEach(function(b){ extraP += N(b.p); extraW += N(b.w); });
   return {rows:rows, goods:goods, taxes:taxes, pays:pays, total:total, trip:trip, hotel:hotel, food:food,
-    bagsP:bagsP, bagsW:bagsW, tripOn: mode===0 ? 0 : trip, perKg: extraW ? extraP/extraW : 0};
+    rev:rev, pW:pW, pWo:pWo, eurWo:eurWo, eurW:eurW, bagsP:bagsP, bagsW:bagsW, tripOn: mode===0 ? 0 : trip, perKg: extraW ? extraP/extraW : 0};
 }
 
 function inp(label, attrs, val, extra){
   return '<div class="'+(extra||"")+'"><label>'+label+'<input type="number" inputmode="decimal" step="any" '+attrs+' value="'+(val===""||val==null?"":val)+'"></label></div>';
 }
+function shown(it, k){ return it.cur === k ? it.v : (N(it.v) > 0 ? rnd(derive(it)[k]) : ""); }
 function build(){
   var h = "";
   st.items.forEach(function(it,i){
     h += '<div class="card"><div class="top"><input type="text" data-i="'+i+'" data-k="n" value="'+String(it.n).replace(/"/g,"&quot;")+'" placeholder="اسم المنتج"><button class="del" data-del="'+i+'">حذف</button></div><div class="g" style="margin-top:8px">'
       + inp("الكمية","data-i='"+i+"' data-k='q'",it.q)
-      + inp("السعر بالقطعة (يوان)","data-i='"+i+"' data-k='c'",it.c)
       + inp("سعر اليوان الخاص (اختياري)","data-i='"+i+"' data-k='r' placeholder='السعر العام'",it.r)
+      + inp("سعر القطعة (يوان ¥)","data-i='"+i+"' data-k='cny'",shown(it,"cny"))
+      + inp("سعر القطعة (أورو €)","data-i='"+i+"' data-k='eur'",shown(it,"eur"))
+      + inp("سعر القطعة (دج، بسعر البنك)","data-i='"+i+"' data-k='dzd'",shown(it,"dzd"))
       + inp("سعر البيع (دج)","data-i='"+i+"' data-k='sp'",it.sp)
       + '</div><div class="res"><span>تكلفة القطعة</span><b class="big" id="ic'+i+'">0</b><span>ربح القطعة</span><b id="ip'+i+'">-</b><span>تكلفة السطر كله</span><b id="il'+i+'">0</b></div></div>';
   });
@@ -151,11 +164,11 @@ function build(){
 
   var S = st.s;
   $("p-set").innerHTML = '<div class="card"><h2>المتغيرات</h2><div class="g">'
-    + inp("سعر اليوان (دج)","data-s='rate'",S.rate,"full") + inp("الجمارك %","data-s='cust'",S.cust) + inp("الضريبة الجزافية %","data-s='ifu'",S.ifu)
+    + inp("سعر اليوان (دج)","data-s='rate'",S.rate) + inp("سعر الأورو (دج)","data-s='eur'",S.eur) + inp("الجمارك %","data-s='cust'",S.cust) + inp("الضريبة الجزافية %","data-s='ifu'",S.ifu)
     + inp("الهامش الجزافي %","data-s='marg'",S.marg) + inp("رسوم الدفع %","data-s='pay'",S.pay)
     + inp("السقف الشهري (دج)","data-s='cap'",S.cap,"full")
     + '<div class="full"><label>توزيع مصاريف الرحلة على القطع<select data-s="mode"><option value="1">حسب قيمة كل منتج</option><option value="2">نفس المبلغ على كل قطعة</option><option value="0">لا تحتسب الرحلة</option></select></label></div></div>'
-    + '<p class="hint">سعر اليوان: خذه من بنك الجزائر الخارجي يوم التصريح. رسوم الدفع 2% تقدير من فيديو، راجعها مع بنكك.</p></div>'
+    + '<p class="hint">سعر اليوان والأورو: خذهما من بنك الجزائر الخارجي يوم التصريح. رسوم الدفع 2% تقدير من فيديو، راجعها مع بنكك.</p></div>'
     + '<button class="reset" id="reset">إعادة ضبط كل البيانات</button>';
   $("p-set").querySelector("select").value = String(S.mode);
 
@@ -166,6 +179,14 @@ function build(){
     + '<div class="row"><span>رسوم الدفع</span><b id="s-pay">0</b></div>'
     + '<div class="row"><span>مصاريف الرحلة المحتسبة</span><b id="s-trip">0</b></div>'
     + '<div class="row"><span><b>الإجمالي الكلي</b></span><b class="big" id="s-tot">0</b></div></div>'
+    + '<div class="card"><h2>الأرباح</h2>'
+    + '<div class="row"><span>إجمالي المبيعات المتوقعة</span><b id="s-rev">0</b></div>'
+    + '<div class="row"><span>الربح الإجمالي مع الجمركة</span><b id="s-pw">0</b></div>'
+    + '<div class="row"><span>الربح الإجمالي بدون الجمركة</span><b id="s-pwo">0</b></div></div>'
+    + '<div class="card"><h2>المشتريات باليورو</h2>'
+    + '<div class="row"><span>بدون الجمركة</span><b id="s-ewo">0</b></div>'
+    + '<div class="row"><span>مع الجمركة (جمارك + ضريبة)</span><b id="s-ew">0</b></div></div>'
+    + '<p class="hint">الربح يُحسب فقط للمنتجات اللي كتبت لها سعر بيع. بدون الجمركة = نحيّنا الجمارك والضريبة الجزافية من التكلفة، وبقيت رسوم الدفع وحصة الرحلة.</p>'
     + '<p class="hint">الأرقام تقديرية. المصاريف الإضافية مثل السجل أو الشحن غير مشمولة.</p>';
   update();
 }
@@ -185,6 +206,19 @@ function update(){
     else { p.textContent = "-"; p.className = ""; }
     $("il"+i).textContent = x.on ? f(x.line) : "-";
   });
+  st.items.forEach(function(it,i){
+    var dv = derive(it), on = N(it.v) > 0;
+    ["cny","eur","dzd"].forEach(function(k){
+      if (k === it.cur) return;
+      var el = document.querySelector('[data-i="'+i+'"][data-k="'+k+'"]');
+      if (el && el !== document.activeElement) el.value = on ? rnd(dv[k]) : "";
+    });
+  });
+  $("s-rev").textContent = f(c.rev);
+  [["s-pw", c.pW], ["s-pwo", c.pWo]].forEach(function(a){
+    var el = $(a[0]); el.textContent = f(a[1]); el.className = a[1] < 0 ? "neg" : "pos";
+  });
+  $("s-ewo").textContent = f2(c.eurWo) + " €"; $("s-ew").textContent = f2(c.eurW) + " €";
   $("o-hotel").textContent = f(c.hotel); $("o-food").textContent = f(c.food);
   $("o-bw").textContent = f2(c.bagsW) + " كغ"; $("o-bp").textContent = f(c.bagsP);
   $("o-kg").textContent = f(c.perKg); $("o-trip").textContent = f(c.trip);
@@ -195,7 +229,7 @@ function update(){
 
 document.addEventListener("input", function(e){
   var d = e.target.dataset, v = e.target.value;
-  if (d.i !== undefined) st.items[d.i][d.k] = v;
+  if (d.i !== undefined){ var it = st.items[d.i]; if (d.k === "cny" || d.k === "eur" || d.k === "dzd"){ it.cur = d.k; it.v = v; } else it[d.k] = v; }
   else if (d.b !== undefined) st.bags[d.b][d.k] = v;
   else if (d.t !== undefined) st.t[d.t] = v;
   else if (d.s !== undefined) st.s[d.s] = v;
@@ -209,7 +243,7 @@ document.addEventListener("click", function(e){
     document.querySelectorAll("nav button").forEach(function(b){ b.classList.toggle("on", b === e.target); });
     window.scrollTo(0,0); return;
   }
-  if (d.add === "item") st.items.push({n:"منتج جديد",q:1,c:"",r:"",sp:""});
+  if (d.add === "item") st.items.push({n:"منتج جديد",q:1,cur:"cny",v:"",r:"",sp:""});
   else if (d.add === "bag") st.bags.push({n:"",w:"",p:""});
   else if (d.del !== undefined) st.items.splice(d.del,1);
   else if (d.delbag !== undefined) st.bags.splice(d.delbag,1);
